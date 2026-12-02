@@ -56,15 +56,36 @@ def _observer(kind, event):
         console.print(f"  [dim]memory - consolidated {event['new_facts']} fact(s) from recent chats[/dim]")
 
 
+_LOGO_LINES = (
+    "██╗  ██╗  ██╗ ██╗    ██╗  ██╗",
+    "██║ ██╔╝  ██║ ██║    ██║  ██║",
+    "█████╔╝   ██║ ██║ █╗ ██║  ██║",
+    "██╔═██╗   ██║ ██║███╗██║  ██║",
+    "██║  ██╗  ██║ ╚███╔███╔╝  ██║",
+    "╚═╝  ╚═╝  ╚═╝  ╚══╝ ╚══╝  ╚═╝",
+)
+_LOGO_FADE = ("#9bff65", "#7bf055", "#5ce046", "#3fce39", "#29b92f", "#1aa027")
+
+
+def _print_banner(kiwi):
+    """Startup card: green-fade logo on top, the useful facts below."""
+    body = Text(justify="center")
+    for line, color in zip(_LOGO_LINES, _LOGO_FADE):
+        body.append(line + "\n", style=f"bold {color}")
+    body.append("\n")
+    body.append("local, yours, transparent.\n", style="italic bright_green")
+    body.append(
+        f"home: {kiwi.settings.home.resolve()}   model: {kiwi.settings.model}\n"
+        "Commands: /memory - /new - /quit",
+        style="dim",
+    )
+    console.print(Panel.fit(body, border_style="green", padding=(1, 4)))
+
+
 def main():
     kiwi = Kiwi()
     kiwi.session.session_id = "terminal"   # its own conversation thread
-    console.print(Panel.fit(
-        "[bold]Kiwi[/bold] - local, yours, transparent.\n"
-        f"home: {kiwi.settings.home.resolve()}   model: {kiwi.settings.model}\n"
-        "Commands: /memory - /new - /quit",
-        border_style="green",
-    ))
+    _print_banner(kiwi)
     while True:
         try:
             user_message = console.input("[bold green]you > [/bold green] ")
