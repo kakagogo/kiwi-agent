@@ -34,8 +34,14 @@ class Tool:
 
 
 class ToolRegistry:
-    def __init__(self) -> None:
+    def __init__(self, gate: Callable[[str, dict], bool] | None = None) -> None:
         self._tools: dict[str, Tool] = {}
+        # The confirmation gate (HANDBOOK.md 确认门): called with (name, args)
+        # before every execution; False denies. It lives HERE — the one narrow
+        # waist every call passes through, before fn, with the string-return
+        # contract already in place — and is INJECTED: the gateway owns HOW
+        # humans are asked, the registry never touches a terminal.
+        self.gate = gate
 
     def register(self, tool: Tool) -> None:
         self._tools[tool.name] = tool
@@ -48,10 +54,19 @@ class ToolRegistry:
 
     def execute(self, name: str, args: dict[str, Any], notify=None) -> str:
         """Run one tool call safely: the model observes errors as text instead
-        of crashing the loop (execute_tool_safely pattern)."""
+        of crashing the loop (execute_tool_safely pattern). A gate denial is
+        just another string result — the model adjusts instead of the loop
+        burning iterations."""
         tool = self._tools.get(name)
         if tool is None:
             return f"Error: unknown tool '{name}'"
+        if self.gate is not None:
+            allowed = self.gate(name, args)
+            if notify is not None:
+                notify("gate", {"tool": name, "decision": "approved" if allowed else "denied"})
+            if not allowed:
+                return (f"user declined to run '{name}' — do not retry the same call; "
+                        "adjust the approach or ask the user.")
         try:
             if tool.wants_notify:
                 return tool.fn(**args, _notify=notify or (lambda kind, ev: None))

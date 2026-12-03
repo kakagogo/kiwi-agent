@@ -16,7 +16,7 @@ from dotenv import find_dotenv, load_dotenv
 
 def _load_env() -> str:
     """Find the user's .env from where they ARE, not from where this file sits.
-
+    去启动目录以及所有祖先目录下找.env，合并到os.environ. 
     Bare `load_dotenv()` searches upward from the calling file, which inside a
     git checkout is invisible (config.py lives in the project) but from an
     installed package walks up from site-packages and finds nothing. usecwd=True
@@ -44,6 +44,23 @@ def resolve_home(env: dict[str, str] | None = None, user_home: Path | None = Non
     return (Path(user_home) if user_home else Path.home()) / ".kiwi"
 
 
+def resolve_workspace(env: dict[str, str] | None = None, cwd: Path | None = None) -> Path:
+    """Where kiwi's file tools may act: KIWI_WORKSPACE if set, else the
+    directory kiwi was started in.
+
+    Unlike home this is decided PER LAUNCH — one kiwi, many workspaces; home
+    is state, workspace is scope (HANDBOOK.md tools/workspace). Resolved once
+    here, never recomputed, so no later chdir can move the boundary.
+    KIWI_WORKSPACE pointing at a missing directory is NOT auto-created (a
+    typo would silently divert every write) — workspace_usable() in
+    kiwi/tools/workspace.py flags it instead.
+    """
+    env = os.environ if env is None else env
+    if env.get("KIWI_WORKSPACE"):
+        return Path(env["KIWI_WORKSPACE"]).expanduser().resolve()
+    return (Path.cwd() if cwd is None else Path(cwd)).resolve()
+
+
 @dataclass
 class Settings:
     # --- LLM: pick a provider, set its key. See kiwi/loop/models.py PROVIDERS.
@@ -58,6 +75,9 @@ class Settings:
 
     # --- Home: where kiwi keeps its state (memory DB, outbox, traces, SOUL.md).
     home: Path = field(default_factory=resolve_home)
+
+    # --- Workspace: where kiwi's file tools may act (per-launch, not state).
+    workspace: Path = field(default_factory=resolve_workspace)
 
     # --- Loop guardrails
     # A research turn that fails a lookup or two and then fetches per item

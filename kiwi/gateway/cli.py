@@ -14,8 +14,44 @@ from rich.panel import Panel
 from rich.text import Text
 
 from kiwi.app import Kiwi
+from kiwi.tools.workspace import workspace_usable
 
 console = Console()
+
+
+def make_approver():
+    """The gateway's half of the confirmation gate (HANDBOOK.md 确认门): show
+    the pending call — in full, no truncation; this is the last human look —
+    and read y/n/a. 'a' stores a session-wide yes in this closure: gateway
+    state, not gate policy."""
+    approved: set[str] = set()
+
+    def approve(name: str, args: dict) -> bool:
+        if name in approved:
+            return True
+        lines = []
+        for k, v in args.items():
+            if k in ("content", "new_string") and isinstance(v, str) and len(v) > 1000:
+                lines.append(f"{k}: ({len(v)} chars — full text lands in the file; "
+                             "review via git diff)")
+            else:
+                lines.append(f"{k}: {v}")
+        # Text wrapper: the model's args may contain [brackets] that rich
+        # would otherwise swallow as style tags — the panel must show exact
+        # text, it is the last human look
+        console.print(Panel(Text("\n".join(lines)), title=f"kiwi wants to run {name}",
+                            border_style="yellow"))
+        try:
+            # (y/n/a) not [y/n/a]: rich would eat the brackets as a style tag
+            ans = console.input("[bold yellow]approve? (y/n/a): [/bold yellow]").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return False   # Ctrl+C at the prompt is a decline — the safe default
+        if ans == "a":
+            approved.add(name)
+            return True
+        return ans == "y"
+
+    return approve
 
 
 def _memory_snapshot(conn):
@@ -51,7 +87,14 @@ def _observer(kind, event):
     if kind == "tool":
         console.print(f"  [dim]tool - {event['tool']}({event['args']}) -> {event['output'][:80]}[/dim]")
     elif kind == "gate":
-        console.print(f"  [dim]gate - {event['decision']} - {event.get('reason', '')}[/dim]")
+        # two event shapes share this kind: the retrieval gate
+        # (decision + reason, no tool) and the approval gate (tool + decision)
+        tool = event.get("tool", "")
+        reason = event.get("reason", "")
+        parts = ["gate", *(t for t in (tool,) if t), event["decision"]]
+        if reason:
+            parts.append(reason)
+        console.print("  [dim]" + " - ".join(parts) + "[/dim]")
     elif kind == "consolidation":
         console.print(f"  [dim]memory - consolidated {event['new_facts']} fact(s) from recent chats[/dim]")
 
@@ -75,7 +118,20 @@ def _print_banner(kiwi):
     body.append("\n")
     body.append("local, yours, transparent.\n", style="italic bright_green")
     body.append(
-        f"home: {kiwi.settings.home.resolve()}   model: {kiwi.settings.model}\n"
+        f"home: {kiwi.settings.home.resolve()}\n", style="bold white"
+    )
+    ok, reason = workspace_usable(kiwi.settings.workspace, kiwi.settings.home)
+    if ok:
+        body.append(
+            f"workspace: {kiwi.settings.workspace}\n", style="bold white"
+        )
+        if not (kiwi.settings.workspace / ".git").exists():
+            body.append("  (not a git repo — edits here are hard to undo)\n", style="dim")
+    else:
+        body.append(f"⚠ file tools off: {reason}\n", style="bold yellow")
+        body.append("  cd into a project, or set KIWI_WORKSPACE\n", style="dim")
+    body.append(
+        f"model: {kiwi.settings.model}\n"
         "Commands: /memory - /new - /quit",
         style="dim",
     )
@@ -83,7 +139,7 @@ def _print_banner(kiwi):
 
 
 def main():
-    kiwi = Kiwi()
+    kiwi = Kiwi(approver=make_approver())
     kiwi.session.session_id = "terminal"   # its own conversation thread
     _print_banner(kiwi)
     while True:

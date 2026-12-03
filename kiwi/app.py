@@ -32,16 +32,20 @@ log = logging.getLogger(__name__)
 
 
 class Kiwi:
-    def __init__(self, settings: Settings | None = None, client=None, conn=None):
+    def __init__(self, settings: Settings | None = None, client=None, conn=None,
+                 approver=None):
         # `client` and `conn` are injectable: tests swap in a scripted model.
-        # Same seam either way.
+        # Same seam either way. `approver` is the gateway's confirmation-gate
+        # callback (HANDBOOK.md 确认门): (tool_name, args) -> bool, asked
+        # before gated tools run. None denies gated tools — fail-safe.
         self.settings = settings or load_settings()
         self.settings.ensure_home()
         self.conn = conn or connect(self.settings.home)
         self.client = client or get_client(self.settings)
 
         self.memory = Memory(self.conn, self.settings, self.client)
-        self.tools = build_registry(self.conn, self.settings, self.memory)
+        self.tools = build_registry(self.conn, self.settings, self.memory,
+                                    approver=approver)
         self.session = Session(self.settings, memory=self.memory)
         self.tracer = Tracer(self.settings)
 
