@@ -126,7 +126,8 @@ def run_loop(
                 tools=tools.schemas(),
                 max_tokens=max_tokens,
             )
-        notify("llm", {"iteration": iteration, "stop_reason": response.stop_reason,
+        notify("llm", {"caller": "loop", "iteration": iteration,
+                       "stop_reason": response.stop_reason,
                        "usage": {"in": response.usage.input_tokens,
                                  "out": response.usage.output_tokens}})
 
@@ -178,8 +179,8 @@ def _final_answer(client, model: str, system: str, messages: list[dict], tools: 
     except Exception as exc:
         log.warning("the final answer after the iteration limit failed: %s", error_text(exc))
         return ""
-    # kind "final", not the loop's own calls: the trace keeps it apart
-    notify("llm", {"iteration": iteration, "kind": "final", "final_answer": True,
+    # caller "final", not the loop's own calls: the trace keeps it apart
+    notify("llm", {"iteration": iteration, "caller": "final", "final_answer": True,
                    "stop_reason": response.stop_reason,
                    "usage": {"in": response.usage.input_tokens,
                              "out": response.usage.output_tokens}})

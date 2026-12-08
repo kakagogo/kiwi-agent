@@ -17,7 +17,7 @@ from kiwi.config import Settings
 from kiwi.tools import calendar, memory_admin, messages, notes, search, workspace
 from kiwi.tools.registry import ToolRegistry
 
-
+# 该函数作为装配厂，生成询问策略gated，组合approver，造出gate函数，在该函数中写入外部触发判断条件
 def build_registry(conn: sqlite3.Connection, settings: Settings, memory=None,
                    approver: Callable[[str, dict], bool] | None = None) -> ToolRegistry:
     """`approver` — the gateway's half of the confirmation gate: (name, args)

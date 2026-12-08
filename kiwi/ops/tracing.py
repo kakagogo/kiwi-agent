@@ -46,13 +46,17 @@ class Tracer:
 
     def _record_usage(self, event: dict) -> None:
         """Append one LLM call's token usage to the PERMANENT ledger.
-        Every model call a turn makes lands here: the loop's own (`kind`
-        "loop") and the side calls `metered()` reports with their own `kind`
-        and model: "gate", "consolidation". Each row carries the turn id."""
+        Every model call a turn makes lands here, bucketed by the event's
+        `caller`: the loop's own ("loop"), its tools-off final call
+        ("final"), and the side calls `metered()` reports ("gate",
+        "consolidation"). Each row carries the turn id. Rows written before
+        2026-12-08 carry the column under its old name `kind` — the file is
+        append-only and was not rewritten, so readers fall back:
+        row.get("caller") or row.get("kind")."""
         usage = event.get("usage", {})
         record = {"ts": _now(), "provider": self.settings.provider,
                   "model": event.get("model") or self.settings.model or "",
-                  "kind": event.get("kind", "loop"), "turn_id": self.turn_id,
+                  "caller": event.get("caller", "loop"), "turn_id": self.turn_id,
                   "in": usage.get("in", 0), "out": usage.get("out", 0)}
         with (self.settings.home / "usage.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps(record) + "\n")
@@ -97,13 +101,13 @@ def compose(*observers) -> callable:
 
 
 class _MeteredMessages:
-    def __init__(self, client, kind: str, notify) -> None:
-        self._client, self._kind, self._notify = client, kind, notify
+    def __init__(self, client, caller: str, notify) -> None:
+        self._client, self._caller, self._notify = client, caller, notify
 
     def create(self, **kwargs):
         response = self._client.messages.create(**kwargs)
         usage = getattr(response, "usage", None)
-        self._notify("llm", {"kind": self._kind, "model": kwargs.get("model", ""),
+        self._notify("llm", {"caller": self._caller, "model": kwargs.get("model", ""),
                              "usage": {"in": getattr(usage, "input_tokens", 0) or 0,
                                        "out": getattr(usage, "output_tokens", 0) or 0}})
         return response
@@ -111,12 +115,12 @@ class _MeteredMessages:
 
 class metered:  # noqa: N801 -- used like a function: metered(client, "gate", notify)
     """A model client whose `messages.create` also reports the call as an
-    `llm` event with its `kind` and model.
+    `llm` event with its `caller` and model.
 
     The loop reports its own calls. The small-model calls around it (the
     retrieval gate, consolidation) reached no ledger before, while the
     provider still charged for them. A call that raises reports nothing and
     raises as before."""
 
-    def __init__(self, client, kind: str, notify) -> None:
-        self.messages = _MeteredMessages(client, kind, notify)
+    def __init__(self, client, caller: str, notify) -> None:
+        self.messages = _MeteredMessages(client, caller, notify)

@@ -27,7 +27,7 @@ def bundled_skill_dirs() -> list[Path]:
     """Where skills ship with the repo (skills/ at the root) — and <home>/skills
     is where the agent installs or authors its own. Exactly one of the repo
     copies exists at a time, so returning both is not a double-load."""
-    here = Path(__file__).resolve()
+    here = Path(__file__).resolve() # checkout or devmode-->here.parents[2] / "skills";pip mode-->here.parents[1]/"skills"
     return [p for p in (here.parents[1] / "skills", here.parents[2] / "skills") if p.is_dir()]
 
 

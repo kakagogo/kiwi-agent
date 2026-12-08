@@ -158,6 +158,22 @@ tracer 落盘前脱敏，不是 .env 黑名单。
 抄其细节（DEVNULL、疑似交互判定、denylist 模式、tail 截断）；不抄其委托模式与
 "模型路径不设 jail"（kiwi 是进程内工具，必须比它严）。
 
+### ops/tracing — trace 与用量账本
+**状态**：已实现（本节随 2026-12-08 事件协议调整首次登记）
+- 每回合一个 trace（`<home>/traces/<date>.jsonl`，可重置）+ 永久用量账本
+  `usage.jsonl`（永不重置）；Tracer 兼作 loop Observer（设计语言 7）。
+- **observer 事件协议（2026-12-08 定稿，适用一切事件类型）**：事件是两层——
+  外层 `type` 标识事件类型（llm / tool / gate / consolidation / text /
+  turn_start / turn_end），内层 `caller` 标识发出方。llm 事件的 caller 取值：
+  `loop`（循环自身调用）、`final`（限次后 tools-off 收尾）、`gate` /
+  `consolidation`（`metered()` 包裹的旁路调用）。内层字段禁用 `kind`：该词已在
+  外层 type、provider wire format（loop/models.py）、记忆条目
+  （tools/memory_admin.py）多处占用，且曾与外层嵌套歧义（`type:"gate"` 的决策
+  事件 vs `type:"llm"`、`caller:"gate"` 的调用事件）。usage.jsonl 的列名同为
+  `caller`（2026-12-08 二次定稿）：全项目一致性优先于账本新旧行 schema 一致；
+  此前的旧行仍是 `kind`，文件不回写，读方按 `row.get("caller") or
+  row.get("kind")` 兼容。
+
 ## 三、变更登记
 
 | 日期 | 模块 | 内容 | 状态 |
@@ -168,3 +184,5 @@ tracer 落盘前脱敏，不是 .env 黑名单。
 | 2026-12-02 | tools/registry + tools/workspace | 确认门定稿：execute 处注入式 gate（窄口唯一、loop 零改动），approver 由网关注入（依赖倒置），清单按工具名精确匹配、默认 {run_command}、非 git 时自动加写工具 | 设计定稿，未实现 |
 | 2026-12-02 | tools/workspace | edit_file 形态定稿（old/new 精确替换为主、diff 否决）+ schema 措辞六条原则与五工具草稿；未决问题清零 | 设计定稿，可进实现 |
 | 2026-12-02 | config + tools/workspace + tools/registry + app + gateway/cli | 全套实现：workspace 字段与来源解析、五工具、jail、workspace_usable 两大拒绝族、run 护栏（cwd/DEVNULL/timeout/env 清洗/run.log+tail）、gate 与 approver、横幅 workspace 行；27 测试通过 | 已实现，待提交 |
+| 2026-12-08 | ops/tracing + loop/agent | observer 事件协议定稿并登记：llm 事件内层 kind → caller（消解与外层 type 的嵌套歧义），loop 自身调用补 `caller:"loop"` 使协议统一，usage.jsonl 列名保留 `kind`（append-only 不改列） | 已实现，待提交 |
+| 2026-12-08 | ops/tracing + tests | 推翻上一行"账本列名不动"的决定：usage.jsonl 列 kind → caller，与事件协议全项目统一；代价是旧行仍为 `kind`（文件不回写），读方 `get("caller") or get("kind")` 兜底 | 已实现，待提交 |

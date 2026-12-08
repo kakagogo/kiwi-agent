@@ -113,7 +113,7 @@ def test_full_turn_with_tool(home):
     assert kinds.count("tool") == 1
     # the usage ledger recorded the gate call + both loop calls
     ledger = (home / "usage.jsonl").read_text(encoding="utf-8").strip().splitlines()
-    assert [json.loads(line)["kind"] for line in ledger] == ["gate", "loop", "loop"]
+    assert [json.loads(line)["caller"] for line in ledger] == ["gate", "loop", "loop"]
     # the gate decided skip and the model never saw a memory block
     system = client.calls[1]["system"]
     assert "Relevant memory" not in system
