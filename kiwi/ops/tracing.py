@@ -14,6 +14,13 @@ turn produced — each `llm` call with its usage, each `tool` call with its
 args, output and duration_ms, each `gate` / `consolidation` decision. The
 trace keeps tool outputs whole even after trim.shrink_seen cut them out of
 the prompt: nothing is lost to the person.
+
+TWO SINKS, TWO POLICIES (HANDBOOK.md ops/redact). This file is the local
+audit ledger: RAW, never masked — chat_log is clipped, the prompt is
+trimmed, so this file is the only lossless record, and its reader is the
+person next to the machine. Everything that LEAVES the machine goes
+through ops/otel.py, which redacts (ops/redact.py) before any byte is
+encoded; it is wired here only when KIWI_OTEL_ENDPOINT is set.
 """
 
 from __future__ import annotations
@@ -24,6 +31,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 
 from kiwi.config import Settings
+from kiwi.ops.otel import OtelExporter
 
 
 def _now() -> str:
@@ -38,6 +46,11 @@ class Tracer:
         self.settings = settings
         self.path = settings.home / "traces" / f"{datetime.now().strftime('%Y-%m-%d')}.jsonl"
         self.turn_id = ""
+        # the external sink: masked export, only when an endpoint is set
+        self._otel = (OtelExporter(settings.otel_endpoint,
+                                   bearer=settings.otel_bearer,
+                                   headers=dict(settings.otel_headers))
+                      if settings.otel_endpoint else None)
 
     def _write(self, record: dict) -> None:
         record["ts"] = _now()
@@ -71,7 +84,10 @@ class Tracer:
             event = {"provider": self.settings.provider,
                      "model": self.settings.model or "", **event}
             event["turn_id"] = self.turn_id
-        self._write({"type": kind, **event})
+        record = {"type": kind, **event}
+        self._write(record)  # local ledger: raw, on purpose (audit contract)
+        if self._otel is not None:
+            self._otel.span(kind, record)  # external sink: redacted inside
 
     # ---- one turn = one turn_start marker, events, one turn_end marker
     @contextmanager
@@ -79,6 +95,8 @@ class Tracer:
         self.turn_id = "t_" + secrets.token_hex(8)
         self._write({"type": "turn_start", "turn_id": self.turn_id,
                      "user_message": user_message})
+        if self._otel is not None:
+            self._otel.start_turn(user_message, self.turn_id)
         try:
             yield self
         finally:
@@ -87,6 +105,8 @@ class Tracer:
     def end_turn(self, reply: str, iterations: int) -> None:
         self._write({"type": "turn_end", "turn_id": self.turn_id, "reply": reply,
                      "iterations": iterations})
+        if self._otel is not None:
+            self._otel.end_turn(reply, iterations)
         self.turn_id = ""
 
 

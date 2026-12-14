@@ -147,7 +147,9 @@ replace_all），错误信息即导航；② `replace_all` 默认 false，保留
 
 **已知残留风险**：ws=仓库根时模型可 read_file 读 .env，密钥明文进 traces
 （密钥本就在 kiwi 进程环境里，非新泄露）。暂不建机制；将来要收，方向是
-tracer 落盘前脱敏，不是 .env 黑名单。
+tracer 落盘前脱敏，不是 .env 黑名单。（2026-12-14 已收：方向改为**外部出口**
+脱敏——本地账本保留全量供审计，KV 行形状规则 + redact() 收在 ops/otel 导出
+边界，见 ops/redact + ops/otel 小节。）
 
 **平台现实**：Windows 无廉价 OS 级隔离；Docker 路线 = WSL2 + Docker Desktop，
 违背 zero-setup，故第三档只留缝、不实现（设计语言 5）。
@@ -162,6 +164,9 @@ tracer 落盘前脱敏，不是 .env 黑名单。
 **状态**：已实现（本节随 2026-12-08 事件协议调整首次登记）
 - 每回合一个 trace（`<home>/traces/<date>.jsonl`，可重置）+ 永久用量账本
   `usage.jsonl`（永不重置）；Tracer 兼作 loop Observer（设计语言 7）。
+- **双出口契约（2026-12-14）**：本地 JSONL / usage 原文落盘（全量审计账本，
+  永不掩码）；出机器的字节走 ops/otel.py，先过 ops/redact 再编码。Tracer
+  仅在 KIWI_OTEL_ENDPOINT 非空时构造 OtelExporter。详见 ops/redact + ops/otel。
 - **observer 事件协议（2026-12-08 定稿，适用一切事件类型）**：事件是两层——
   外层 `type` 标识事件类型（llm / tool / gate / consolidation / text /
   turn_start / turn_end），内层 `caller` 标识发出方。llm 事件的 caller 取值：
@@ -173,6 +178,72 @@ tracer 落盘前脱敏，不是 .env 黑名单。
   `caller`（2026-12-08 二次定稿）：全项目一致性优先于账本新旧行 schema 一致；
   此前的旧行仍是 `kind`，文件不回写，读方按 `row.get("caller") or
   row.get("kind")` 兼容。
+
+### ops/redact + ops/otel — 外部出口脱敏与 OTLP 导出
+**状态**：已实现（2026-12-14，feature/privacy-redaction）
+
+**目标**：事件出机器（OTel 后端 / langfuse）前脱敏，本地审计账本保持全量。
+
+**两出口两政策**（本功能的核心决定，经四轮设计讨论定稿）：
+- **本地 JSONL（traces/ + usage.jsonl）原文落盘，永不掩码**——chat_log 被
+  tool_note 剪短、prompt 被 shrink_seen 剪过之后，它是唯一无损记录（tracer
+  契约 "nothing is lost to the person"）；掩码它 = 毁掉事后审计。本地文件的
+  读者就是机器旁边的人（设计语言 4），掩码零增益。
+- **出机器的字节全部先过 redact()**（含对话 user_message/reply——贴进聊天的
+  密钥不能明文出机器），OTel 后端上零明文。
+- 演进记录：waku 式按字段掩 → "对话是否豁免"三轮讨论 → 终态：豁免按**出口**
+  划分（本地全豁免 / 外部无豁免），豁免清单概念整体消失，策略成为出口的纯
+  函数。豁免的判据链条：诞生可见性决定豁免候选（人已完整过目的字段才有资格），
+  出口读者决定豁免保留（本地保留、外部不保留）。
+
+**redact（kiwi/ops/redact.py，检测器，零旋钮）**：
+- 两信号随数据走、与位置无关（表 vs 全量走查的结论：映射表只在检测器对普通
+  文本误报时才需要；只密钥检测内容条件化，表溶解）：① 形状——sk-/pk-/rk-、
+  gh[pousr]_、github_pat_、AKIA、xox、JWT、Bearer 头、**KV 行**（api_key|
+  secret|token|password|passwd|authorization + `[:=]` + ≥8 字符；堵 .env 经
+  read_file 进 trace 的通道——waku 没有这条是因为它没有读文件工具，kiwi 有）；
+  ② 键名——去分隔符后子串 search（authorization|apikey|token|secret|password|
+  passwd|cookie|credential|privatekey|accesskey|xapikey|bearer），命中整值
+  `***`，空值（None/""）不掩。
+- redact 永远克隆、不改共享 dict（同一事件对象也进 state.db——原地改会把
+  `***` 污染进记忆库，consolidation 会从掩码文本里蒸馏出废料事实）。
+- 误杀哲学：`token: budget_exceeded` 这类普通词组也掩——丢一句调试文本是小
+  代价，密钥进第三方后端是永久损失（over-mask 是安全侧）。
+- 已知盲区：无前缀未知形状密钥（唯一解法 = 往形状库加规则——清单在正则表，
+  不在调度表）；email/手机号等 PII 不在范围内（范围决策：只密钥；将来要收
+  也是往形状库加规则，只影响外部出口）。
+
+**otel（kiwi/ops/otel.py，opentelemetry SDK 导出，可选依赖）**：
+- **推翻同日上一版"零依赖手写 OTLP/JSON"**（对照 X:\Langfuse学习\backend_agnostic
+  后定）：SDK 承担 OTLP 编码/批量/重试/协议合规，规范演进不随人；且参考项目
+  在真 langfuse-lite 上实证过渲染与成本推算，手写版只对过假 HTTP 端点。代价
+  （新依赖链）用可选依赖护栏锁住：pyproject `[otel]` extra + 懒加载 + 缺包
+  降级为纯 JSONL（waku 同款），基础安装仍零依赖（设计语言 1 精神保留）。
+  只装 HTTP exporter——langfuse 与 Phoenix(OTLP/HTTP :4318) 通吃，**不引
+  grpcio**；OtelExporter 对外接口（start_turn/span/end_turn/close）与手写版
+  完全一致，tracing.py 零改动——出口 seam 兑现。
+- 旋钮（generic，面向任意 OTLP 后端，设计语言 6）：KIWI_OTEL_ENDPOINT（空=关，
+  须完整 /v1/traces URL）/ KIWI_OTEL_BEARER / KIWI_OTEL_HEADERS（k=v,k=v）。
+- 数据模型：一个 turn = 一条 OTel trace（trace_id 由 SDK 现生成，kiwi.turn_id
+  属性保留与本地账本的关联）；turn_start/end → 根 span（agent），llm →
+  generation、tool → tool、其余 → span（**双类型标签**：openinference.span.kind
+  + langfuse.observation.type——后者经参考项目实证渲染 GENERATION/TOOL/AGENT，
+  Phoenix 忽略不认识的那半），GenAI semconv（gen_ai.request.model、
+  gen_ai.usage.* 等），其余字段 kiwi.* 平铺、非标量 json.dumps。事件是事后
+  汇报：子 span 开启即关、数据在 attributes，父挂根 span 的显式 context。
+- 生命周期：BatchSpanProcessor 批量导出、end_turn 不做同步 flush（网络差不卡
+  终端）；atexit force_flush + shutdown 尽力 drain。失败语义：SDK 内部处理，
+  缺包降级 no-op——本地 JSONL 是 ground truth，这只是视图。
+
+**不做什么**：不掩本地三样（JSONL / usage.jsonl / state.db 记忆链路——脱敏
+记忆 = 自废记忆）；不做 PII 检测；不做 langfuse 专用适配（generic OTLP 旋钮
+已覆盖）；不做导出重试策略（SDK 批处理器内建，kiwi 不管）。
+
+**参考**：waku-agent 的 observability.redact（两信号、`***`、克隆语义照抄；
+其 user_message 原文进 OTel span attributes——kiwi 不能抄，外部出口必须全
+掩）；X:\Langfuse学习\backend_agnostic（防腐层 mapping 独立成文件的原则、
+langfuse.observation.type 实证、双类型标签；其单闸门掩码——JSONL 也掩——
+不抄，kiwi 走双出口审计契约）。
 
 ## 三、变更登记
 
@@ -186,3 +257,5 @@ tracer 落盘前脱敏，不是 .env 黑名单。
 | 2026-12-02 | config + tools/workspace + tools/registry + app + gateway/cli | 全套实现：workspace 字段与来源解析、五工具、jail、workspace_usable 两大拒绝族、run 护栏（cwd/DEVNULL/timeout/env 清洗/run.log+tail）、gate 与 approver、横幅 workspace 行；27 测试通过 | 已实现，待提交 |
 | 2026-12-08 | ops/tracing + loop/agent | observer 事件协议定稿并登记：llm 事件内层 kind → caller（消解与外层 type 的嵌套歧义），loop 自身调用补 `caller:"loop"` 使协议统一，usage.jsonl 列名保留 `kind`（append-only 不改列） | 已实现，待提交 |
 | 2026-12-08 | ops/tracing + tests | 推翻上一行"账本列名不动"的决定：usage.jsonl 列 kind → caller，与事件协议全项目统一；代价是旧行仍为 `kind`（文件不回写），读方 `get("caller") or get("kind")` 兜底 | 已实现，待提交 |
+| 2026-12-14 | ops/redact + ops/otel + ops/tracing + config | 外部出口脱敏定稿并实现：两出口两政策（本地 JSONL 全量豁免=审计账本契约，redact() 只住 OTLP 导出边界），检测器形状+键名+KV 行、零旋钮、克隆式；设计讨论推翻 waku 的"按字段掩 + 对话豁免" | 已实现，待提交 |
+| 2026-12-14 | ops/otel + pyproject | 推翻同日上一行的零依赖手写 OTLP/JSON：对照 backend_agnostic 学习项目改走 opentelemetry SDK（[otel] 可选 extra + 懒加载 + 缺包降级纯 JSONL；HTTP exporter 通吃 langfuse/Phoenix 不引 grpcio；双类型标签加 langfuse.observation.type；OtelExporter 接口不变、tracing.py 零改动） | 已实现，待提交 |

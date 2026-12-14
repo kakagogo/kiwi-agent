@@ -101,6 +101,16 @@ class Settings:
     consolidate_every: int = field(default_factory=lambda: int(os.getenv("KIWI_CONSOLIDATE_EVERY", "6")))
     retrieval_top_k: int = field(default_factory=lambda: int(os.getenv("KIWI_RETRIEVAL_TOP_K", "4")))
 
+    # --- External trace export (kiwi/ops/otel.py): OTLP/JSON over stdlib
+    # urllib, generic for any OTLP backend. Empty endpoint = export off.
+    # The local JSONL ledger stays RAW either way (audit contract); redact()
+    # runs only here, at the boundary where data leaves the machine.
+    otel_endpoint: str = field(default_factory=lambda: os.getenv("KIWI_OTEL_ENDPOINT", ""))
+    otel_bearer: str = field(default_factory=lambda: os.getenv("KIWI_OTEL_BEARER", ""))
+    otel_headers: dict[str, str] = field(default_factory=lambda: dict(
+        part.split("=", 1) for part in os.getenv("KIWI_OTEL_HEADERS", "").split(",")
+        if "=" in part))
+
     def ensure_home(self) -> Path:
         self.home.mkdir(parents=True, exist_ok=True)
         (self.home / "traces").mkdir(exist_ok=True)

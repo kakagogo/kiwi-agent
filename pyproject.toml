@@ -11,6 +11,15 @@ dependencies = [
     "rich>=13.0",
 ]
 
+[project.optional-dependencies]
+# OTel export (kiwi/ops/otel.py): only needed when KIWI_OTEL_ENDPOINT is set.
+# The HTTP exporter covers langfuse and Phoenix (OTLP/HTTP) — no grpcio.
+# Without it, kiwi runs fine and simply logs that export is off.
+otel = [
+    "opentelemetry-sdk>=1.20",
+    "opentelemetry-exporter-otlp-proto-http>=1.20",
+]
+
 [project.scripts]
 # Branded CLI: `kiwi` to chat, `kiwi version`.
 kiwi = "kiwi.__main__:main"
